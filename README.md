@@ -8,7 +8,7 @@ Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5
 
 ## Installation
 
-Requires Z-Mod with Spaghetti support, plugin version v0.1.13 or later, running Moonraker and an enabled camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
+Requires Z-Mod with Spaghetti support, plugin version v0.1.14 or later, running Moonraker and an enabled camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
 
 After installation, reboot the printer using Fluidd's power menu. The detector automatically creates its configuration and starts. The default is `enable = 1`. If physical RAM is below 200 MiB, the detector refuses to start and records `event=insufficient_memory` in its log; swap is not counted.
 
@@ -42,7 +42,7 @@ gcode = _SPAGHETTI_DETECTED
 | threshold | Risk threshold from 0 to 1 (default: 0.75). |
 | consecutive | Required consecutive frames above the threshold, 1–30 (default: 3). |
 | gcode | Command to execute on alarm. |
-| roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56; AD5M/Pro 0,0,100,100 (initial, not yet calibrated). |
+| roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5M/Pro and AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56. |
 
 After editing the configuration, save the file and reboot the printer using Fluidd's power menu.
 
