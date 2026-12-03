@@ -4,18 +4,18 @@ English | [Русский](README-RU.md)
 
 A [Z-Mod](https://zmod.link/) plugin that locally detects print failures ("spaghetti") using images from the printer camera.
 
-Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (Ingenic X2600, MIPS). AD5M and AD5M Pro are not supported. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) v3.0.1 (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
+Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support is experimental and has not yet been validated on hardware. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) v3.0.1 (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
 
 ## Installation
 
-Requires Z-Mod with Spaghetti support, plugin version v0.1.12 or later, running Moonraker and an enabled camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
+Requires Z-Mod with Spaghetti support, plugin version v0.1.13 or later, running Moonraker and an enabled camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
 
-After installation, reboot the printer using Fluidd's power menu. The detector automatically creates its configuration and starts. The default is `enable = 1`.
+After installation, reboot the printer using Fluidd's power menu. The detector automatically creates its configuration and starts. The default is `enable = 1`. If physical RAM is below 200 MiB, the detector refuses to start and records `event=insufficient_memory` in its log; swap is not counted.
 
 ## How it works
 
 - When the service is enabled, it checks print status through Moonraker. Frames are analyzed only while printing, not while idle or paused.
-- The profile is detected automatically from the number of extruder objects: one for AD5X, four for Creator 5/Pro. Unknown configurations are not analyzed.
+- The profile is detected automatically: on ARM, one extruder selects AD5M/Pro; on MIPS, one selects AD5X and four select Creator 5/Pro. Unknown configurations are not analyzed.
 - A frame is captured every three seconds, independently of layer changes. If processing takes longer, the next frame is captured immediately after completion; no frames are queued.
 - An alarm requires three consecutive valid frames with a risk score of at least 0.75. On confirmation, a JPEG is saved and the configured G-code is executed once. By default, printing is paused and standard Z-Mod notifications are sent.
 - When printing stops, the model is unloaded and the alarm streak is reset. In-flight analysis may finish.
@@ -42,7 +42,7 @@ gcode = _SPAGHETTI_DETECTED
 | threshold | Risk threshold from 0 to 1 (default: 0.75). |
 | consecutive | Required consecutive frames above the threshold, 1–30 (default: 3). |
 | gcode | Command to execute on alarm. |
-| roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56. |
+| roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56; AD5M/Pro 0,0,100,100 (initial, not yet calibrated). |
 
 After editing the configuration, save the file and reboot the printer using Fluidd's power menu.
 
