@@ -8,13 +8,9 @@ Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (Ingenic X2600,
 
 ## Installation
 
-Requires a Z-Mod version with Spaghetti support (the S99spaghetti service and built-in _SPAGHETTI_DETECTED macro), running Moonraker and an accessible camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
+Requires Z-Mod with Spaghetti support, plugin version v0.1.12 or later, running Moonraker and an enabled camera. Install Spaghetti using the PLUGINS menu and the Fluidd/Mainsail update manager. Use the stable update channel. The program and model files are installed in `/srv/spaghetti/`.
 
-After installation, reboot the printer to create the configuration file. The detector is disabled by default. To enable it, set `enable = 1` and reboot or restart the service via SSH:
-
-```sh
-/etc/init.d/S99spaghetti restart
-```
+After installation, reboot the printer using Fluidd's power menu. The detector automatically creates its configuration and starts. The default is `enable = 1`.
 
 ## How it works
 
@@ -28,15 +24,10 @@ The detector is experimental: missed failures and false alarms are possible. It 
 
 ## Configuration
 
-File: `/opt/config/mod_data/spaghetti/spaghetti.conf` (in Fluidd/Mainsail, `mod_data/spaghetti/spaghetti.conf` in the configuration section).
+In Fluidd, open Configuration → `mod_data/spaghetti/spaghetti.conf`.
 
 ```ini
-enable = 0
-camera = http://127.0.0.1:8080/?action=snapshot
-moonraker = http://127.0.0.1:7125/printer/objects/query?print_stats=state
-pg-dir = /srv/spaghetti
-save-dir = /opt/config/mod_data/spaghetti/alerts
-service-log = /opt/config/mod_data/spaghetti/spaghetti.log
+enable = 1
 interval = 3
 threshold = 0.75
 consecutive = 3
@@ -46,19 +37,14 @@ gcode = _SPAGHETTI_DETECTED
 
 | Option | Description |
 |---|---|
-| enable | 0 — do not start the service; 1 — enable it. Missing option means disabled. |
-| camera | Local JPEG snapshot URL. |
-| moonraker | Print status query URL. |
-| pg-dir | Model files directory. |
-| save-dir | Alarm JPEG directory. |
-| service-log | Log file path. |
+| enable | 0 — do not start the service; 1 — enable it. Missing option means enabled. |
 | interval | Capture interval in seconds (default: 3). |
 | threshold | Risk threshold from 0 to 1 (default: 0.75). |
 | consecutive | Required consecutive frames above the threshold, 1–30 (default: 3). |
 | gcode | Command to execute on alarm. |
 | roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56. |
 
-The printer option is no longer needed. Old values are ignored. Restart the service after editing the configuration. Do not change internal paths or URLs unless necessary.
+After editing the configuration, save the file and reboot the printer using Fluidd's power menu.
 
 ### Alarm action
 
@@ -73,7 +59,7 @@ Telegram and other notification channels require the corresponding Z-Mod plugins
 
 ## Logs and images
 
-All persistent data is stored in `/opt/config/mod_data/spaghetti/`:
+All persistent data is stored in `mod_data/spaghetti/` in Fluidd's Configuration section:
 
 - `spaghetti.conf` — configuration.
 - `spaghetti.log` and `spaghetti.log.1` … `spaghetti.log.4` — five log files including the current file, rotated at 1 MiB.
@@ -83,14 +69,11 @@ Updating the program files in /srv/spaghetti does not overwrite these data.
 
 ## Service management and updates
 
-```sh
-/etc/init.d/S99spaghetti start
-/etc/init.d/S99spaghetti stop
-/etc/init.d/S99spaghetti restart
-tail -F /opt/config/mod_data/spaghetti/spaghetti.log
-```
+To temporarily disable the detector, set `enable = 0`, save the file and reboot the printer through Fluidd. To enable it, set `enable = 1` and reboot. No background process starts while disabled.
 
-Stop the service before updating, then start it again or reboot. When upgrading from earlier experimental versions, stop the old service first (`/srv/spaghetti/spaghetti stop` if used). Do not run two instances simultaneously. To disable autostart, set enable = 0 and restart the service.
+Update the plugin using Fluidd's update manager only when not printing. Reboot after updating before starting another print.
+
+To uninstall the plugin, use PLUGINS, save the settings and reboot the printer.
 
 ## Licenses
 
