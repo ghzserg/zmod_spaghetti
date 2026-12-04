@@ -1,0 +1,94 @@
+name: Build Standard NCNN x86, MIPS and ARM
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    container: debian:13
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git make cmake gcc g++ binutils pkg-config protobuf-compiler libprotobuf-dev python3 python3-venv tar gzip zip unzip file ffmpeg
+      - uses: actions/checkout@v4
+      - name: Build and verify x86
+        run: bash ci/build-host.sh
+      - name: Download MIPS SDK
+        run: |
+          curl --fail --location --retry 3 https://github.com/ghzserg/FF/releases/download/R/mipsel-zmod-ad5x.tar.gz -o "$RUNNER_TEMP/mips-sdk.tar.gz"
+          echo "e492d11f9e8a87c60b01f1221294d9ab72ec47e9c1f970be936e48d18c36156e  $RUNNER_TEMP/mips-sdk.tar.gz" | sha256sum --check
+      - name: Build MIPS
+        run: bash ci/build.sh "$RUNNER_TEMP/mips-sdk.tar.gz" mips
+      - name: Download ARM SDK
+        run: |
+          curl --fail --location --retry 3 https://github.com/ghzserg/FF/releases/download/R/arm-zmod-ad5m.tar.gz -o "$RUNNER_TEMP/arm-sdk.tar.gz"
+          echo "346a0e1cab48a1ba0c2b933a7f1f05a3a0b061b602097037a91f9f58637d1dd4  $RUNNER_TEMP/arm-sdk.tar.gz" | sha256sum --check
+      - name: Build ARM
+        run: bash ci/build.sh "$RUNNER_TEMP/arm-sdk.tar.gz" arm
+      - name: Verify packages and collect corresponding source
+        run: |
+          set -euo pipefail
+          for platform in mips-x2600 arm-ad5m; do
+            asset="dist/spaghetti-$platform.zip"
+            unzip -t "$asset"
+            diff -u <(printf '%s\n' AGPL-3.0.txt LICENSE LICENSE-Apache-2.0.txt LICENSE-PrintGuard.md LICENSE-ncnn.txt LICENSE-stb.txt NOTICE release_info.json spaghetti-standard standard.bin standard.param | sort) <(unzip -Z1 "$asset" | sort)
+            unzip -p "$asset" release_info.json | python3 -c 'import json,sys; from pathlib import Path; data=json.load(sys.stdin); assert data==dict(project_name="zmod_spaghetti",project_owner="ghzserg",version=Path("VERSION").read_text().strip(),asset_name=sys.argv[1])' "spaghetti-$platform.zip"
+          done
+          bash ci/package-source.sh
+          (cd dist && sha256sum spaghetti-*.zip zmod-spaghetti-source-*.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: github.repository == 'ghzserg/zmod_spaghetti' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: verified-standard
+          path: |
+            dist/spaghetti-*.zip
+            dist/zmod-spaghetti-source-*.tar.gz
+            dist/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    concurrency:
+      group: publish-standard
+      cancel-in-progress: false
+    if: github.repository == 'ghzserg/zmod_spaghetti' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-standard
+          path: dist
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Release $version already exists; no changes made."
+            exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
+            echo "Tag $version already exists without a release; refusing to overwrite." >&2
+            exit 1
+          fi
+          (cd dist && sha256sum --check SHA256SUMS)
+          test -f "dist/zmod-spaghetti-source-$version.tar.gz"
+          gh release create "$version" --target "$GITHUB_SHA" --title "$version — PrintGuard Standard" --notes "Z-Mod Spaghetti (AGPL-3.0-only). PrintGuard Standard weights by Oliver Bravery, converted to NCNN FP32 from the pinned AGPL-licensed revision. Source and licenses are included in the source archive." dist/spaghetti-mips-x2600.zip dist/spaghetti-arm-ad5m.zip "dist/zmod-spaghetti-source-$version.tar.gz" dist/SHA256SUMS
