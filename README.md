@@ -4,7 +4,7 @@ English | [Русский](README-RU.md)
 
 A [Z-Mod](https://zmod.link/) plugin that locally detects print failures ("spaghetti") using images from the printer camera.
 
-Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support has been tested on an AD5M with 256 MB RAM. The detector uses [PrintGuard](https://github.com/oliverbravery/PrintGuard) Standard (ConvNeXt-Atto) or Light (MobileNetV4-Conv-Small), both FP32, with [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
+Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. Both models have been tested on an AD5M with 256 MB RAM. The detector uses [PrintGuard](https://github.com/oliverbravery/PrintGuard) Standard (ConvNeXt-Atto) or Light (MobileNetV4-Conv-Small), both FP32, with [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
 
 ## Installation
 
@@ -60,6 +60,29 @@ After editing the configuration, save the file and reboot the printer using Flui
 | Another command | Execute the specified G-code. |
 
 Telegram and other notification channels require the corresponding Z-Mod plugins to be configured.
+
+## Standard vs Light
+
+Both models have been tested on a real AD5M with RAM upgraded to 256 MB. Preliminary measurements during printing:
+
+| Metric | Standard | Light |
+|---|---:|---:|
+| Frame analysis time | ~4.4 s | ~2.0 s |
+| Process memory (PSS) | 33.69 MiB | 25.28 MiB |
+| Peak RSS | 36.45 MiB | 31.30 MiB |
+
+Light is approximately 2.2 times as fast and uses 25% less memory (PSS). The Light analysis time is the average of nine frames after the first frame. Measurement conditions were not strictly identical; camera capture time is excluded. Both models still require at least 200 MiB of physical RAM.
+
+Offline evaluation of 39 timelapses (17,654 frames), using the default regions of interest, a threshold of 0.75 and three consecutive frames:
+
+| Result | Standard | Light |
+|---|---:|---:|
+| Failed recordings with an alarm | 5/6 | 5/6 |
+| Successful recordings with a false alarm | 0/33 | 4/33 |
+| Creator 5: failed recordings with an alarm | 1/2 | 2/2 |
+| Creator 5: successful recordings with a false alarm | 0/9 | 0/9 |
+
+Standard remains the default. Light reduces resource usage, particularly on RAM-upgraded AD5M/Pro, and showed promising results on Creator 5. Initially test Light without automatic pausing (`gcode = _SPAGHETTI_DETECTED PAUSE=0`). The sample is small and failure onset was not annotated; these results do not guarantee detection quality on other prints.
 
 ## Logs and images
 
