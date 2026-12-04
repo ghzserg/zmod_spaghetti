@@ -45,7 +45,7 @@ jobs:
           for platform in mips-x2600 arm-ad5m; do
             asset="dist/spaghetti-$platform.zip"
             unzip -t "$asset"
-            diff -u <(printf '%s\n' AGPL-3.0.txt LICENSE LICENSE-Apache-2.0.txt LICENSE-PrintGuard.md LICENSE-ncnn.txt LICENSE-stb.txt NOTICE release_info.json spaghetti-standard standard.bin standard.param | sort) <(unzip -Z1 "$asset" | sort)
+            diff -u <(printf '%s\n' AGPL-3.0.txt LICENSE LICENSE-Apache-2.0.txt LICENSE-PrintGuard.md LICENSE-ncnn.txt LICENSE-stb.txt NOTICE release_info.json spaghetti-standard standard.bin standard.param light.bin light.param | sort) <(unzip -Z1 "$asset" | sort)
             unzip -p "$asset" release_info.json | python3 -c 'import json,sys; from pathlib import Path; data=json.load(sys.stdin); assert data==dict(project_name="zmod_spaghetti",project_owner="ghzserg",version=Path("VERSION").read_text().strip(),asset_name=sys.argv[1])' "spaghetti-$platform.zip"
           done
           bash ci/package-source.sh
@@ -93,4 +93,4 @@ jobs:
           fi
           (cd dist && sha256sum --check SHA256SUMS)
           test -f "dist/zmod-spaghetti-source-$version.tar.gz"
-          gh release create "$version" --target "$GITHUB_SHA" --title "$version — PrintGuard Standard" --notes "Z-Mod Spaghetti (AGPL-3.0-only). PrintGuard Standard weights by Oliver Bravery, converted to NCNN FP32 from the pinned AGPL-licensed revision. Source and licenses are included in the source archive." dist/spaghetti-mips-x2600.zip dist/spaghetti-arm-ad5m.zip "dist/zmod-spaghetti-source-$version.tar.gz" dist/SHA256SUMS
+          gh release create "$version" --target "$GITHUB_SHA" --title "$version — PrintGuard Standard / Light" --notes "Z-Mod Spaghetti (AGPL-3.0-only). PrintGuard Standard and Light weights by Oliver Bravery, converted to NCNN FP32 from the pinned AGPL-licensed revision. Source and licenses are included in the source archive." dist/spaghetti-mips-x2600.zip dist/spaghetti-arm-ad5m.zip "dist/zmod-spaghetti-source-$version.tar.gz" dist/SHA256SUMS

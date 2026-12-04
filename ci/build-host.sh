@@ -28,19 +28,22 @@ from pathlib import Path
 import onnx
 sys.path.insert(0, 'ci')
 from model_assets import asset
-directory = Path('models/standard')
-for name in ('model.onnx', 'metadata.json', 'LICENSE.md', 'AGPL-3.0.txt'):
-    asset(directory, name)
-assert (directory / 'LICENSE.md').read_bytes() == Path('licenses/LICENSE-PrintGuard.md').read_bytes()
-assert (directory / 'AGPL-3.0.txt').read_bytes() == Path('LICENSE').read_bytes()
-model = onnx.load(directory / 'model.onnx')
-print('ONNX outputs:', [o.name for o in model.graph.output])
-# Оставляем первый выход вероятности, как в оригинальном PrintGuard.
-onnx.utils.extract_model(str(directory / 'model.onnx'), 'models/standard.onnx',
-                         [model.graph.input[0].name], [model.graph.output[0].name])
+for detector in ('standard', 'light'):
+    directory = Path('models') / detector
+    for name in ('model.onnx', 'metadata.json', 'LICENSE.md', 'AGPL-3.0.txt'):
+        asset(directory, name)
+    assert (directory / 'LICENSE.md').read_bytes() == Path('licenses/LICENSE-PrintGuard.md').read_bytes()
+    assert (directory / 'AGPL-3.0.txt').read_bytes() == Path('LICENSE').read_bytes()
+    model = onnx.load(directory / 'model.onnx')
+    print(detector, 'ONNX outputs:', [o.name for o in model.graph.output])
+    # Оставляем первый выход вероятности, как в оригинальном PrintGuard.
+    onnx.utils.extract_model(str(directory / 'model.onnx'), f'models/{detector}.onnx',
+                             [model.graph.input[0].name], [model.graph.output[0].name])
 PY
 build/pnnx-venv/bin/pnnx models/standard.onnx 'inputshape=[1,3,224,224]' \
   fp16=0 ncnnparam=models/standard.param ncnnbin=models/standard.bin
+build/pnnx-venv/bin/pnnx models/light.onnx 'inputshape=[1,3,256,256]' \
+  fp16=0 ncnnparam=models/light.param ncnnbin=models/light.bin
 
 # Проверяем конвертированную модель на хосте до сборки под MIPS.
 cmake -S deps/ncnn -B build/ncnn-host -DCMAKE_BUILD_TYPE=Release \
@@ -54,6 +57,8 @@ cmake -S . -B build/bench-host -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$project/build/ncnn-host-install"
 cmake --build build/bench-host -j"$(nproc)"
 build/bench-host/spaghetti-bench models/standard.param models/standard.bin 3
+build/bench-host/spaghetti-bench --light models/light.param models/light.bin 3
 
 
 build/pnnx-venv/bin/python tests/compare_standard.py
+build/pnnx-venv/bin/python tests/compare_standard.py light

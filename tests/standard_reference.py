@@ -20,7 +20,8 @@ BASE = "https://raw.githubusercontent.com/oliverbravery/PrintGuard/b45ff6096e994
 class Standard:
     def __init__(self, directory, threads):
         metadata = json.loads(asset(directory, "metadata.json").read_text())
-        if metadata["output"] != "probability" or metadata["input"]["shape"] != [1, 3, 224, 224]:
+        size = {"standard": 224, "light": 256}[directory.name]
+        if metadata["output"] != "probability" or metadata["input"]["shape"] != [1, 3, size, size]:
             raise ValueError("Неожиданный формат модели")
         config = metadata["preprocessing"]
         self.resize = config["resize_shortest_edge_px"]
@@ -59,7 +60,7 @@ class Standard:
 
     def tensor(self, tile):
         image = Image.fromarray(tile).resize((self.resize, self.resize), Image.Resampling.BILINEAR)
-        offset = (self.resize - self.size) // 2
+        offset = round((self.resize - self.size) / 2)
         image = image.crop((offset, offset, offset + self.size, offset + self.size))
         rgb = np.asarray(image, dtype=np.float32) / np.float32(255)
         return np.ascontiguousarray(((rgb - self.mean) / self.std).transpose(2, 0, 1)[None])

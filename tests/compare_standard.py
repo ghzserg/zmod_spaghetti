@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Сравнение FP32 NCNN с оригинальным ONNX на тензорах и JPEG."""
 import re
+import sys
 import json
 import threading
 import time
@@ -20,7 +21,11 @@ MODELS = Path("models")
 BENCH = "build/bench-host/spaghetti-bench"
 SNAPSHOT = "build/bench-host/spaghetti-snapshot"
 MONITOR = "build/bench-host/spaghetti-standard"
-WEIGHTS = [str(MODELS / "standard.param"), str(MODELS / "standard.bin")]
+DETECTOR = sys.argv[1] if len(sys.argv) > 1 else "standard"
+assert DETECTOR in ("standard", "light")
+LIGHT = ["--light"] if DETECTOR == "light" else []
+SELECT = ["--light", "1"] if LIGHT else []
+WEIGHTS = [str(MODELS / f"{DETECTOR}.param"), str(MODELS / f"{DETECTOR}.bin")]
 
 
 def score(command, field):
@@ -92,8 +97,9 @@ def check_print_state(directory):
     base = f"http://127.0.0.1:{server.server_port}"
     logfile = directory / "state.log"
     config = directory / "spaghetti.conf"
-    config.write_text(f"""# Standard
+    config.write_text(f"""# {DETECTOR}
 enable = 1
+{'light = 1' if LIGHT else '# light omitted: Standard default'}
 pg-dir = {MODELS}
 camera = {base}/camera
 moonraker = {base}/printer/objects/query?print_stats=state
@@ -170,6 +176,8 @@ gcode = _SPAGHETTI_DETECTED
     assert output.count(startup) == 1
     assert output.index(startup) < output.index("event=waiting_for_print")
     assert output.count("event=model_loaded") == 2
+    assert output.count(f"event=model_loaded detector={DETECTOR} ") == 2
+    assert f"{startup} detector={DETECTOR}" in output
     assert scripts == [("printing", "_SPAGHETTI_DETECTED")] * 2
     assert output.count("event=moonraker_error") >= 1
     alerts = list((directory / "state-alerts").glob("*.jpg"))
@@ -204,13 +212,17 @@ gcode = _SPAGHETTI_DETECTED
         subprocess.run([MONITOR, "stop", str(config)], check=True, timeout=20)
     config.write_text("enable = 1\nprinter = creator5\ngcode =\n")
     subprocess.run([MONITOR, "--check-config", str(config)], check=True)
-    for invalid in ("threshold = 2\n", "enable = 2\n", "enable = 1\nenable = 0\n"):
+    for light in ("0", "1"):
+        config.write_text(f"light = {light}\n")
+        subprocess.run([MONITOR, "--check-config", str(config)], check=True)
+    for invalid in ("threshold = 2\n", "enable = 2\n", "enable = 1\nenable = 0\n",
+                    "light = 2\n", "light = true\n", "light = 0\nlight = 1\n"):
         config.write_text(invalid)
         assert subprocess.run([MONITOR, "--check-config", str(config)]).returncode == 2
 
 
 def main():
-    model = Standard(MODELS / "standard", 1)
+    model = Standard(MODELS / DETECTOR, 1)
     rng = np.random.default_rng(42)
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
@@ -236,27 +248,38 @@ def main():
                     output = model.session.run(None, {model.input: tensor})[0]
                     expected = float(output.reshape(-1)[0])
                     tensor.tofile(directory / "tensor.f32")
-                    actual = score([BENCH, *WEIGHTS, "1", str(directory / "tensor.f32")], "risk")
+                    actual = score([BENCH, *LIGHT, *WEIGHTS, "1", str(directory / "tensor.f32")], "risk")
                     compare(expected, actual, .001, f"{path.stem}/{name}/tensor{i}")
                 expected = model.score(cropped)
                 args = ["ad5x", str(path), "0,0,100,100"] if region is None else [name, str(path)]
-                actual = score([SNAPSHOT, *WEIGHTS, *args], "max_risk")
+                actual = score([SNAPSHOT, *LIGHT, *WEIGHTS, *args], "max_risk")
                 # JPEG-декодеры Pillow и stb могут отличаться на несколько уровней RGB.
                 compare(expected, actual, .02, f"{path.stem}/{name}/jpeg")
                 if name == "ad5x":
-                    arm_profile = score([SNAPSHOT, *WEIGHTS, "ad5m", str(path)], "max_risk")
+                    arm_profile = score([SNAPSHOT, *LIGHT, *WEIGHTS, "ad5m", str(path)], "max_risk")
                     assert arm_profile == actual, "AD5M и AD5X должны использовать одинаковый ROI"
         video = directory / "test.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-loop", "1", "-i", str(directory / "healthy.jpg"),
                         "-frames:v", "5", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)], check=True)
-        output = subprocess.check_output([MONITOR, "ad5x", "--video", str(video), "--pg-dir", str(MODELS),
+        output = subprocess.check_output([MONITOR, "ad5x", *SELECT, "--video", str(video), "--pg-dir", str(MODELS),
                                           "--threshold", "0", "--save-dir", str(directory / "alerts")], text=True)
         print(output)
+        assert f"event=model_loaded detector={DETECTOR} " in output
         assert output.count("event=would_pause") == 1
         assert "frame=000003" in next(l for l in output.splitlines() if "event=would_pause" in l)
         alerts = list((directory / "alerts").glob("*.jpg"))
         assert sorted(f.stem.rsplit("-", 1)[1] for f in alerts) == [f"{i:06d}" for i in range(1, 6)]
+        # Не допускаем тихий переход на другую модель при отсутствии выбранных весов.
+        missing = directory / "missing-model"
+        missing.mkdir()
+        other = "standard" if LIGHT else "light"
+        for suffix in ("param", "bin"):
+            (missing / f"{other}.{suffix}").symlink_to((MODELS / f"{other}.{suffix}").resolve())
+        failed = subprocess.run([MONITOR, "ad5x", *SELECT, "--video", str(video),
+                                 "--pg-dir", str(missing)], capture_output=True, text=True, timeout=10)
+        assert failed.returncode == 1 and f"{DETECTOR}.param" in failed.stderr
+        assert "event=model_loaded" not in failed.stdout
         check_print_state(directory)
 
 

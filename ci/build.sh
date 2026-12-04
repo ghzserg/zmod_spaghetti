@@ -26,10 +26,11 @@ if [[ -d deps/ncnn/.git ]]; then
   test "$(git -C deps/ncnn rev-parse HEAD)" = "$NCNN_SHA"
 fi
 
-for path in models/standard.param models/standard.bin build/bench-host/spaghetti-bench; do
+for path in models/{standard,light}.{param,bin} build/bench-host/spaghetti-bench; do
   [[ -s "$path" ]] || { echo "Missing cached host asset: $path" >&2; exit 1; }
 done
 build/bench-host/spaghetti-bench models/standard.param models/standard.bin 3
+build/bench-host/spaghetti-bench --light models/light.param models/light.bin 3
 
 sdk_dir=$(mktemp -d)
 trap 'rm -rf "$sdk_dir"' EXIT
@@ -95,7 +96,7 @@ cmake --build build/bench-${arch} --target spaghetti-standard -j"$(nproc)"
 # Только рабочая программа, модель и обязательные лицензии.
 rm -rf "stage/$platform"
 mkdir -p "stage/$platform"
-cp "build/bench-${arch}/spaghetti-standard" models/standard.param models/standard.bin "stage/$platform/"
+cp "build/bench-${arch}/spaghetti-standard" models/{standard,light}.{param,bin} "stage/$platform/"
 cp LICENSE NOTICE licenses/LICENSE-*.txt licenses/LICENSE-PrintGuard.md "stage/$platform/"
 cp LICENSE "stage/$platform/AGPL-3.0.txt"
 printf '{"project_name":"zmod_spaghetti","project_owner":"ghzserg","version":"%s","asset_name":"spaghetti-%s.zip"}\n' "$(cat VERSION)" "$platform" > "stage/$platform/release_info.json"

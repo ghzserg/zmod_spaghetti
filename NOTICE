@@ -2,19 +2,24 @@ Z-Mod Spaghetti
 (C) 2026 ghzserg https://github.com/ghzserg/zmod
 Detector implementation: ghzserg. AGPL-3.0-only.
 
-PrintGuard Standard model weights
+PrintGuard Standard and Light model weights
 Copyright (C) 2026 Oliver Bravery
 https://github.com/oliverbravery/PrintGuard
-Source model: https://github.com/oliverbravery/PrintGuard/tree/a3ef9f6fae5b9c254684ba1710412b091a2efcd3/models/standard
+Source models:
+https://github.com/oliverbravery/PrintGuard/tree/8cd2064540898eeeaa705072fa34c1156785dc3b/models/standard
+https://github.com/oliverbravery/PrintGuard/tree/8cd2064540898eeeaa705072fa34c1156785dc3b/models/light
 License: AGPL-3.0-only, with upstream attribution requirement,
 selected from the dual license published at that revision.
-The model is converted from ONNX to NCNN FP32, retaining its probability
-output. No PrintGuard application code is included in the detector.
+The models are converted from ONNX to NCNN FP32, retaining their probability
+outputs. No PrintGuard application code is included in the detector.
 
 Standard derives from ImageNet-1k pretrained convnext_atto.d2_in1k weights
 published by Ross Wightman / timm under Apache-2.0.
 https://huggingface.co/timm/convnext_atto.d2_in1k
-https://github.com/oliverbravery/PrintGuard/blob/a3ef9f6fae5b9c254684ba1710412b091a2efcd3/THIRD_PARTY_NOTICES.md
+Light derives from ImageNet-1k pretrained mobilenetv4_conv_small.e3600_r256_in1k
+weights published by Ross Wightman / timm under Apache-2.0.
+https://huggingface.co/timm/mobilenetv4_conv_small.e3600_r256_in1k
+https://github.com/oliverbravery/PrintGuard/blob/8cd2064540898eeeaa705072fa34c1156785dc3b/THIRD_PARTY_NOTICES.md
 See LICENSE-Apache-2.0.txt.
 
 NCNN — Tencent and contributors, BSD-3-Clause.

@@ -30,19 +30,21 @@
 #include <vector>
 
 // Билинейный фильтр с антиалиасингом и округлением Pillow.
-// Сразу считаем центральные 224 отсчёта из 256, без лишних пикселей.
+// Сразу считаем центральный crop без лишних пикселей. Для Light 293→256:
+// округление 18.5 до чётного даёт 18, как в PrintGuard.
 struct filter {
     int start;
     std::vector<int> weights;
 };
 
-static std::vector<filter> filters(int side)
+static std::vector<filter> filters(int side, int resized, int cropped)
 {
-    const double scale = (double)side / 256, support = std::max(1.0, scale);
+    const double scale = (double)side / resized, support = std::max(1.0, scale);
     const int precision = 1 << 22;
-    std::vector<filter> result(224);
-    for (int i = 0; i < 224; ++i) {
-        const double center = (i + 16.5) * scale;
+    const int offset = (resized - cropped) / 2;
+    std::vector<filter> result(cropped);
+    for (int i = 0; i < cropped; ++i) {
+        const double center = (i + offset + 0.5) * scale;
         const int start = std::max(0, (int)(center - support + 0.5));
         const int end = std::min(side, (int)(center + support + 0.5));
         double sum = 0;
@@ -59,35 +61,36 @@ static std::vector<filter> filters(int side)
     return result;
 }
 
-static int preprocess(const unsigned char* rgb, int width, int tx, int ty, int side, ncnn::Mat& input)
+static int preprocess(const unsigned char* rgb, int width, int tx, int ty, int side, int resized, ncnn::Mat& input)
 {
-    const auto kernel = filters(side);
+    const int cropped = input.w;
+    const auto kernel = filters(side, resized, cropped);
     const float mean[] = {0.485f, 0.456f, 0.406f};
     const float stddev[] = {0.229f, 0.224f, 0.225f};
     // Pillow округляет до uint8 после каждого прохода.
-    std::vector<unsigned char> horizontal((size_t)side * 224 * 3);
+    std::vector<unsigned char> horizontal((size_t)side * cropped * 3);
     for (int y = 0; y < side; ++y) {
         const unsigned char* row = rgb + ((size_t)(ty + y) * width + tx) * 3;
-        for (int x = 0; x < 224; ++x) {
+        for (int x = 0; x < cropped; ++x) {
             const filter& f = kernel[x];
             for (int c = 0; c < 3; ++c) {
                 int sum = 1 << 21;
                 for (size_t j = 0; j < f.weights.size(); ++j)
                     sum += row[(f.start + j) * 3 + c] * f.weights[j];
-                horizontal[((size_t)y * 224 + x) * 3 + c] =
+                horizontal[((size_t)y * cropped + x) * 3 + c] =
                     (unsigned char)std::min(255, sum >> 22);
             }
         }
     }
     for (int c = 0; c < 3; ++c) {
         ncnn::Mat plane = input.channel(c);
-        for (int y = 0; y < 224; ++y) {
+        for (int y = 0; y < cropped; ++y) {
             const filter& f = kernel[y];
             float* dst = plane.row(y);
-            for (int x = 0; x < 224; ++x) {
+            for (int x = 0; x < cropped; ++x) {
                 int sum = 1 << 21;
                 for (size_t j = 0; j < f.weights.size(); ++j)
-                    sum += horizontal[((size_t)(f.start + j) * 224 + x) * 3 + c] * f.weights[j];
+                    sum += horizontal[((size_t)(f.start + j) * cropped + x) * 3 + c] * f.weights[j];
                 dst[x] = (std::min(255, sum >> 22) / 255.f - mean[c]) / stddev[c];
             }
         }
@@ -97,6 +100,7 @@ static int preprocess(const unsigned char* rgb, int width, int tx, int ty, int s
 
 struct printguard {
     ncnn::Net net;
+    int size, resized;
     std::vector<const char*> in, out;
 };
 
@@ -125,7 +129,7 @@ static int analyze(printguard& model,
     const int span = std::min(std::max(w, h), side * 4);
     const int margin = (std::max(w, h) - span) / 2;
     const int count = span <= 1.2 * side ? 1 : std::max(2, (int)std::ceil(((double)span / side - 0.2) / 0.8));
-    ncnn::Mat input(224, 224, 3);
+    ncnn::Mat input(model.size, model.size, 3);
     if (input.empty()) { stbi_image_free(rgb); return 1; }
     double maximum = -1;
     if (!score) std::printf("printer=%s jpeg=%dx%d bytes=%zu roi=%d,%d,%d,%d tiles=%d\n",
@@ -135,7 +139,7 @@ static int analyze(printguard& model,
         const int pos = margin + (count == 1 ? (span - side) / 2 :
                              (int)std::nearbyint(i * ((double)(span - side) / (count - 1))));
         const int tx = x + (w >= h ? pos : 0), ty = y + (h > w ? pos : 0);
-        preprocess(rgb, width, tx, ty, side, input);
+        preprocess(rgb, width, tx, ty, side, model.resized, input);
         ncnn::Extractor ex = model.net.create_extractor();
         ncnn::Mat output;
         if (ex.input(model.in[0], input) || ex.extract(model.out[0], output)) {
@@ -152,7 +156,7 @@ static int analyze(printguard& model,
             stbi_image_free(rgb);
             return 1;
         }
-        // Standard уже возвращает калиброванную вероятность.
+        // Обе модели уже возвращают калиброванную вероятность.
         const double tile_risk = ((const float*)output.data)[0];
         if (!std::isfinite(tile_risk) || tile_risk < 0 || tile_risk > 1) {
             std::fprintf(stderr, "Invalid probability: %g\n", tile_risk);
@@ -187,16 +191,18 @@ static int analyze(printguard& model,
     return 0;
 }
 
-printguard* printguard_open(const char* param, const char* weights)
+printguard* printguard_open(const char* param, const char* weights, int light)
 {
     std::unique_ptr<printguard> model(new printguard);
+    model->size = light ? 256 : 224;
+    model->resized = light ? 293 : 256;
     model->net.opt.use_vulkan_compute = false;
     model->net.opt.num_threads = 1;
     model->net.opt.use_fp16_storage = false;
     model->net.opt.use_fp16_packed = false;
     model->net.opt.use_fp16_arithmetic = false;
     if (model->net.load_param(param) || model->net.load_model(weights)) {
-        std::fprintf(stderr, "Cannot load PrintGuard model\n");
+        std::fprintf(stderr, "Cannot load PrintGuard model: %s, %s\n", param, weights);
         return nullptr;
     }
     model->in = model->net.input_names();
@@ -297,8 +303,10 @@ int camera_jpeg(const char* source, unsigned char** jpeg, size_t* size)
 #else
 int main(int argc, char** argv)
 {
+    const bool light = argc > 1 && !std::strcmp(argv[1], "--light");
+    if (light) { ++argv; --argc; }
     if (argc < 4 || argc > 6) {
-        std::fprintf(stderr, "Usage: %s standard.param standard.bin <ad5x|creator5> [url|file.jpg] [ROI:x,y,w,h %%]\n", argv[0]);
+        std::fprintf(stderr, "Usage: spaghetti-snapshot [--light] model.param model.bin <ad5m|ad5x|creator5> [url|file.jpg] [ROI:x,y,w,h %%]\n");
         return 2;
     }
     const char* printer = argv[3];
@@ -317,7 +325,7 @@ int main(int argc, char** argv)
             return 2;
         }
     }
-    std::unique_ptr<printguard> model(printguard_open(argv[1], argv[2]));
+    std::unique_ptr<printguard> model(printguard_open(argv[1], argv[2], light));
     if (!model) return 1;
     const std::string source = argc > 4 ? argv[4] : "http://127.0.0.1:8080/?action=snapshot";
     const auto started = std::chrono::steady_clock::now();

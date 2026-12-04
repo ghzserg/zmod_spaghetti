@@ -23,7 +23,7 @@ enum { JPEG_MAX = 8 * 1024 * 1024 };
 struct options {
     const char *printer, *camera, *video, *pg_dir, *save_dir, *moonraker, *gcode;
     double interval, threshold;
-    int consecutive, custom_roi;
+    int consecutive, custom_roi, light;
     struct roi roi;
 };
 
@@ -231,8 +231,9 @@ static int video_frame(FILE *video, unsigned char **jpeg, size_t *size)
 static int run(const struct options *opts)
 {
     char pg_param[PATH_MAX], pg_weights[PATH_MAX];
-    if (join_path(pg_param, sizeof(pg_param), opts->pg_dir, "standard.param") ||
-        join_path(pg_weights, sizeof(pg_weights), opts->pg_dir, "standard.bin"))
+    const char *detector = opts->light ? "light" : "standard";
+    if (join_path(pg_param, sizeof(pg_param), opts->pg_dir, opts->light ? "light.param" : "standard.param") ||
+        join_path(pg_weights, sizeof(pg_weights), opts->pg_dir, opts->light ? "light.bin" : "standard.bin"))
         return 2;
     struct printguard *pg = NULL;
     int last_state = -2, extruders = -2;
@@ -297,10 +298,10 @@ static int run(const struct options *opts)
         }
         if (stop) break;
         if (!pg) {
-            pg = printguard_open(pg_param, pg_weights);
+            pg = printguard_open(pg_param, pg_weights, opts->light);
             if (!pg) { result = 1; break; }
             log_time();
-            printf("event=model_loaded detector=standard pid=%ld\n", (long)getpid());
+            printf("event=model_loaded detector=%s pid=%ld\n", detector, (long)getpid());
             next = monotonic();
             // После загрузки весов состояние могло измениться.
             if (!opts->video && moonraker_printing(opts->moonraker) != 1)
@@ -413,6 +414,7 @@ static int create_config(const char *path)
     static const char contents[] =
         "# Z-Mod Spaghetti\n"
         "enable = 1\n"
+        "light = 0\n"
         "interval = " DEFAULT_INTERVAL_TEXT "\n"
         "threshold = 0.75\n"
         "consecutive = 3\n"
@@ -514,7 +516,7 @@ static void usage(FILE *out)
           " [--video FILE]"
 #endif
           "\n       [--pg-dir DIR] [--save-dir DIR] [--interval SECONDS]\n"
-          "       [--threshold SCORE] [--consecutive COUNT] [--gcode SCRIPT]\n", out);
+          "       [--light 0|1] [--threshold SCORE] [--consecutive COUNT] [--gcode SCRIPT]\n", out);
 }
 
 int main(int argc, char **argv)
@@ -564,7 +566,7 @@ int main(int argc, char **argv)
         return 2;
     }
     opts.printer = argv[1];
-    int custom_camera = 0, enabled = 1, enable_seen = 0;
+    int custom_camera = 0, enabled = 1, enable_seen = 0, light_seen = 0;
     for (int i = 2; i < argc; i += 2) {
         const char *option = argv[i], *value = argv[i + 1];
         if (!strcmp(option, "--camera")) {
@@ -587,6 +589,13 @@ int main(int argc, char **argv)
                 return 2;
             }
             enabled = !strcmp(value, "1");
+        }
+        else if (!strcmp(option, "--light")) {
+            if (light_seen++ || (strcmp(value, "0") && strcmp(value, "1"))) {
+                fprintf(stderr, "light must be specified once, as 0 or 1\n");
+                return 2;
+            }
+            opts.light = !strcmp(value, "1");
         }
         else if (!strcmp(option, "--gcode")) opts.gcode = value;
         else if (!strcmp(option, "--roi")) {
@@ -664,7 +673,8 @@ int main(int argc, char **argv)
     if (service_log && open_log()) { perror(service_log); return 1; }
     if (service_log) {
         log_time();
-        printf("event=startup version=%s\n", SPAGHETTI_VERSION);
+        printf("event=startup version=%s detector=%s\n", SPAGHETTI_VERSION,
+               opts.light ? "light" : "standard");
         fflush(stdout);
     }
 #if defined(__arm__) || defined(__aarch64__)
