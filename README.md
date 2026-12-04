@@ -4,7 +4,7 @@ English | [Русский](README-RU.md)
 
 A [Z-Mod](https://zmod.link/) plugin that locally detects print failures ("spaghetti") using images from the printer camera.
 
-Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support is experimental and has not yet been validated on hardware. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) v3.0.1 (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
+Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support is experimental and has not yet been validated on hardware. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
 
 ## Installation
 
@@ -16,8 +16,8 @@ After installation, reboot the printer using Fluidd's power menu. The detector a
 
 - When the service is enabled, it checks print status through Moonraker. Frames are analyzed only while printing, not while idle or paused.
 - The profile is detected automatically: on ARM, one extruder selects AD5M/Pro; on MIPS, one selects AD5X and four select Creator 5/Pro. Unknown configurations are not analyzed.
-- A frame is captured every three seconds, independently of layer changes. If processing takes longer, the next frame is captured immediately after completion; no frames are queued.
-- An alarm requires three consecutive valid frames with a risk score of at least 0.75. On confirmation, a JPEG is saved and the configured G-code is executed once. By default, printing is paused and standard Z-Mod notifications are sent.
+- A frame is captured every three seconds on MIPS and every ten seconds by default on ARM, independently of layer changes. On ARM, intervals below five seconds are adjusted to ten seconds. If processing takes longer, the next frame is captured immediately after completion; no frames are queued.
+- An alarm requires three consecutive valid frames with a risk score of at least 0.75. On confirmation, the configured G-code is executed once; each above-threshold JPEG is saved, including isolated spikes. By default, printing is paused and standard Z-Mod notifications are sent.
 - When printing stops, the model is unloaded and the alarm streak is reset. In-flight analysis may finish.
 
 The detector is experimental: missed failures and false alarms are possible. It does not replace print supervision. For initial testing, disable the pause action or use logging and JPEG capture only.
@@ -38,7 +38,7 @@ gcode = _SPAGHETTI_DETECTED
 | Option | Description |
 |---|---|
 | enable | 0 — do not start the service; 1 — enable it. Missing option means enabled. |
-| interval | Capture interval in seconds (default: 3). |
+| interval | Capture interval in seconds (MIPS: 3; ARM: 10, minimum configurable value 5). |
 | threshold | Risk threshold from 0 to 1 (default: 0.75). |
 | consecutive | Required consecutive frames above the threshold, 1–30 (default: 3). |
 | gcode | Command to execute on alarm. |
@@ -59,7 +59,7 @@ Telegram and other notification channels require the corresponding Z-Mod plugins
 
 ## Logs and images
 
-All persistent data is stored in `mod_data/spaghetti/` in Fluidd's Configuration section:
+Configuration is stored in `mod_data/spaghetti/`; logs and images are in `mod_data/log/spaghetti/`.
 
 - `spaghetti.conf` — configuration.
 - `spaghetti.log` and `spaghetti.log.1` … `spaghetti.log.4` — five log files including the current file, rotated at 1 MiB.
@@ -75,6 +75,15 @@ Update the plugin using Fluidd's update manager only when not printing. Reboot a
 
 To uninstall the plugin, use PLUGINS, save the settings and reboot the printer.
 
-## Licenses
+## Licenses and source
 
-PrintGuard — GPL-2.0; NCNN — BSD-3-Clause. License files are included in the installation archive.
+Z-Mod Spaghetti: (C) 2026 ghzserg https://github.com/ghzserg/zmod — AGPL-3.0-only.
+PrintGuard Standard weights: Copyright (C) 2026 Oliver Bravery, AGPL-3.0-only
+with upstream attribution terms, from [the pinned upstream revision](https://github.com/oliverbravery/PrintGuard/tree/a3ef9f6fae5b9c254684ba1710412b091a2efcd3/models).
+The model is converted to NCNN FP32; the detector code is independently developed.
+See [NOTICE](NOTICE), [LICENSE](LICENSE), and [third-party licenses](licenses/).
+
+The source-only migration does not retroactively change the licensing of older
+releases, which used PrintGuard Standard v3.0.1 under GPL-2.0-only.
+New releases include a source archive with the detector, build scripts, NCNN
+source, the original ONNX model and notices. See [build instructions](BUILD.md).
