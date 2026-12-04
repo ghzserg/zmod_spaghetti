@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -24,8 +25,10 @@ static void print_memory()
 
 int main(int argc, char** argv)
 {
+    const bool light = argc > 1 && !std::strcmp(argv[1], "--light");
+    if (light) { ++argv; --argc; }
     if (argc < 3 || argc > 5) {
-        std::fprintf(stderr, "Usage: %s standard.param standard.bin [runs [tensor.f32]]\n", argv[0]);
+        std::fprintf(stderr, "Usage: spaghetti-bench [--light] model.param model.bin [runs [tensor.f32]]\n");
         return 2;
     }
 
@@ -52,14 +55,15 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    ncnn::Mat input(224, 224, 3);
+    const int size = light ? 256 : 224;
+    ncnn::Mat input(size, size, 3);
     if (input.empty()) return 1;
     input.fill(0.f);
     if (argc == 5) {
         std::ifstream tensor(argv[4], std::ios::binary);
         for (int c = 0; c < 3; ++c) {
             ncnn::Mat plane = input.channel(c);
-            if (!tensor.read((char*)plane.data, 224 * 224 * sizeof(float))) return 1;
+            if (!tensor.read((char*)plane.data, size * size * sizeof(float))) return 1;
         }
         if (tensor.peek() != EOF) return 1;
     }

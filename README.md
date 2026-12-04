@@ -4,7 +4,7 @@ English | [Русский](README-RU.md)
 
 A [Z-Mod](https://zmod.link/) plugin that locally detects print failures ("spaghetti") using images from the printer camera.
 
-Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support has been tested on an AD5M with 256 MB RAM. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
+Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support has been tested on an AD5M with 256 MB RAM. The detector uses [PrintGuard](https://github.com/oliverbravery/PrintGuard) Standard (ConvNeXt-Atto) or Light (MobileNetV4-Conv-Small), both FP32, with [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
 
 ## Installation
 
@@ -28,6 +28,7 @@ In Fluidd, open Configuration → `mod_data/spaghetti/spaghetti.conf`.
 
 ```ini
 enable = 1
+light = 0
 interval = 3
 threshold = 0.75
 consecutive = 3
@@ -38,11 +39,14 @@ gcode = _SPAGHETTI_DETECTED
 | Option | Description |
 |---|---|
 | enable | 0 — do not start the service; 1 — enable it. Missing option means enabled. |
+| light | 0 — Standard (default, also if omitted); 1 — Light (v0.1.21+). Only the selected model is loaded. |
 | interval | Capture interval in seconds (MIPS: 3; ARM: 10, minimum configurable value 5). |
 | threshold | Risk threshold from 0 to 1 (default: 0.75). |
 | consecutive | Required consecutive frames above the threshold, 1–30 (default: 3). |
 | gcode | Command to execute on alarm. |
 | roi | Optional region of interest in percent: x,y,width,height. Defaults: AD5M/Pro and AD5X 8,12,88,78; Creator 5/Pro 16,12,64,56. |
+
+Light may produce more false alarms. Test it initially with notifications or logging only; the 200 MiB RAM requirement remains unchanged. Both models use the same configured threshold, consecutive count and interval.
 
 After editing the configuration, save the file and reboot the printer using Fluidd's power menu.
 
@@ -78,12 +82,12 @@ To uninstall the plugin, use PLUGINS, save the settings and reboot the printer.
 ## Licenses and source
 
 Z-Mod Spaghetti: (C) 2026 ghzserg https://github.com/ghzserg/zmod — AGPL-3.0-only.
-PrintGuard Standard weights: Copyright (C) 2026 Oliver Bravery, AGPL-3.0-only
-with upstream attribution terms, from [the pinned upstream revision](https://github.com/oliverbravery/PrintGuard/tree/a3ef9f6fae5b9c254684ba1710412b091a2efcd3/models).
-The model is converted to NCNN FP32; the detector code is independently developed.
+PrintGuard Standard and Light weights: Copyright (C) 2026 Oliver Bravery, AGPL-3.0-only
+with upstream attribution terms, from [the pinned upstream revision](https://github.com/oliverbravery/PrintGuard/tree/8cd2064540898eeeaa705072fa34c1156785dc3b/models).
+The models are converted to NCNN FP32; the detector code is independently developed.
 See [NOTICE](NOTICE), [LICENSE](LICENSE), and [third-party licenses](licenses/).
 
 The source-only migration does not retroactively change the licensing of older
 releases, which used PrintGuard Standard v3.0.1 under GPL-2.0-only.
 New releases include a source archive with the detector, build scripts, NCNN
-source, the original ONNX model and notices. See [build instructions](BUILD.md).
+source, both original ONNX models and notices. See [build instructions](BUILD.md).

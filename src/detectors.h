@@ -26,7 +26,7 @@ static inline int printer_roi(const char *printer, struct roi *roi)
 extern "C" {
 #endif
 struct printguard;
-struct printguard *printguard_open(const char *param, const char *weights);
+struct printguard *printguard_open(const char *param, const char *weights, int light);
 void printguard_close(struct printguard *model);
 int printguard_score(struct printguard *model, const unsigned char *jpeg, size_t size,
                      struct roi roi, double *score, struct roi *best_tile);

@@ -13,24 +13,32 @@ bash ci/build.sh /path/to/mipsel-zmod-ad5x.tar.gz mips
 bash ci/build.sh /path/to/arm-zmod-ad5m.tar.gz arm
 ```
 
-Сначала проверяются ONNX/NCNN и поведение сервиса на x86, затем собираются
+Сначала проверяются ONNX/NCNN обеих моделей и поведение сервиса на x86, затем собираются
 два установочных ZIP. Независимый эталон ONNX использует метаданные и
 не импортирует GPL-код PrintGuard. В релизе сохраняются NCNN FP32, имена ZIP,
 release_info.json и путь /srv/spaghetti.
 
-First run ONNX/NCNN and service regression tests on x86, then build both
+First run ONNX/NCNN and service regression tests for both models on x86, then build both
 printer ZIPs. The independent ONNX reference does not import PrintGuard
 application code. The printer packages retain the existing updater contract.
 
 Source packages include detector code, build scripts, pinned NCNN source,
 original ONNX, metadata and notices. SDKs and conversion-tool versions
-are identified in the workflow and build scripts. The model is obtained from the pinned upstream revision with the published
+are identified in the workflow and build scripts. Both models are obtained from the pinned upstream revision with the published
 AGPL-3.0-only model license. Additional preferred model source, if required,
 remains subject to upstream availability. Successful builds on main publish
 a new VERSION automatically, with source and checksums; PRs never publish.
 
 Исходный архив содержит код, скрипты, NCNN, ONNX, метаданные и лицензии.
-Модель загружается из зафиксированной ревизии с опубликованной лицензией AGPL.
+Обе модели загружаются из зафиксированной ревизии с опубликованной лицензией AGPL.
 При необходимости дополнительные исходники модели зависят от upstream.
 После успешной сборки main автоматически публикуется новая версия из VERSION;
 существующие релизы не заменяются, PR ничего не публикуют.
+
+## Diagnostic tools / Диагностика
+
+```sh
+build/bench-host/spaghetti-bench --light models/light.param models/light.bin 20
+build/bench-host/spaghetti-snapshot --light models/light.param models/light.bin ad5m frame.jpg
+build/bench-host/spaghetti-standard ad5m --light 1 --pg-dir models --video timelapse.mp4
+```
