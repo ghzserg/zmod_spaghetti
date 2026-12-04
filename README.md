@@ -4,7 +4,7 @@ English | [Русский](README-RU.md)
 
 A [Z-Mod](https://zmod.link/) plugin that locally detects print failures ("spaghetti") using images from the printer camera.
 
-Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support is experimental and has not yet been validated on hardware. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
+Supported printers: Flashforge AD5X, Creator 5 and Creator 5 Pro (MIPS), and AD5M / AD5M Pro (ARM) with upgraded RAM. At least 200 MiB of physical RAM reported by the operating system is required on all models; standard 128 MiB AD5M/Pro cannot run the detector. ARM support has been tested on an AD5M with 256 MB RAM. The detector uses [PrintGuard Standard](https://github.com/oliverbravery/PrintGuard) (ConvNeXt-Atto, FP32) and [NCNN](https://github.com/Tencent/ncnn). Inference runs on the printer, with no cloud processing or external frame uploads.
 
 ## Installation
 
