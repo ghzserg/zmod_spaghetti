@@ -263,10 +263,11 @@ static int run(struct options *opts, const char *config, int enabled)
             int active;
             const char *log = "/opt/config/mod_data/log/spaghetti/spaghetti.log";
             int count = config ? read_config(config, args, 64) : -1;
-            if (count >= 0 && !parse_options(count, args, 1, &updated, &active, &log) &&
+            if (count >= 0 && service_log && !parse_options(count, args, 1, &updated, &active, &log) &&
                 !strcmp(log, service_log) &&
                 !join_path(pg_param, sizeof(pg_param), updated.pg_dir, updated.light ? "light.param" : "standard.param") &&
-                !join_path(pg_weights, sizeof(pg_weights), updated.pg_dir, updated.light ? "light.bin" : "standard.bin")) {
+                !join_path(pg_weights, sizeof(pg_weights), updated.pg_dir, updated.light ? "light.bin" : "standard.bin") &&
+                (!active || (!access(pg_param, R_OK) && !access(pg_weights, R_OK)))) {
 #if defined(__arm__) || defined(__aarch64__)
                 if (updated.interval < 5) updated.interval = DEFAULT_INTERVAL;
 #endif
@@ -383,6 +384,10 @@ static int run(struct options *opts, const char *config, int enabled)
             printf("frame=%06lu event=capture_error\n", number);
         }
 
+        if (!opts->video && (ignore_requested || reload_requested || stop)) {
+            free(jpeg);
+            continue;
+        }
         double risk = -1;
         struct roi tile = {0};
         double started = monotonic();
@@ -434,7 +439,7 @@ delay:
         }
         if (seconds > 0 && !stop) {
             struct timespec delay = {(time_t)seconds, (long)((seconds - floor(seconds)) * 1e9)};
-            while (!stop && !ignore_requested && !reload_requested && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
+            while (!stop && !reload_requested && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
         }
     }
 
@@ -540,8 +545,7 @@ static int adjust_interval_config(const char *path)
 }
 #endif
 
-// PID-файл остаётся на месте: блокировка действует до выхода процесса.
-// При добавлении управляющих сигналов необходимо проверять эту блокировку,
+// PID-файл остаётся на месте: блокировка действует до выхода процесса,
 // в том числе при замене бинарника менеджером обновлений.
 static int signal_service(const char *path, int sig)
 {
