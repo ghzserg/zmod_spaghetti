@@ -231,7 +231,12 @@ int moonraker_printing(const char* url)
     const std::string body(data.begin(), data.end());
     std::smatch match;
     if (!std::regex_match(body, match, response)) return -1;
-    return match[1] == "printing" || match[2] == "printing";
+    const std::string current = match[1].matched ? match[1].str() : match[2].str();
+    if (current == "printing") return 1;
+    if (current == "paused") return 2;
+    if (current == "standby" || current == "complete" ||
+        current == "cancelled" || current == "error") return 0;
+    return -1;
 }
 
 // Запрашиваем список объектов один раз при начале наблюдения.
