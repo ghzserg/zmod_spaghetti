@@ -22,3 +22,13 @@ if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|A
 endif()
 target_include_directories(spaghetti-standard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/deps/ncnn/src")
 target_link_libraries(spaghetti-standard PRIVATE ncnn)
+
+include(CTest)
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME service_signals
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_signals.py"
+                $<TARGET_FILE:spaghetti-standard>)
+    set_tests_properties(service_signals PROPERTIES TIMEOUT 180)
+endif()
