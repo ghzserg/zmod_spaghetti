@@ -10,15 +10,24 @@ import threading
 import time
 
 binary = str(pathlib.Path(sys.argv[1]).resolve())
-state = "paused"
+state = "printing"
+models = pathlib.Path(__file__).resolve().parents[1] / "models"
+captures = 0
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        global captures
+        if self.path.startswith("/camera"):
+            captures += 1
+            self.send_error(503)
+            return
         if state == "offline":
             self.send_error(503)
             return
         body = json.dumps({"result": {"eventtime": 1.0,
                           "status": {"print_stats": {"state": state}}}}).encode()
+        if self.path == "/printer/objects/list":
+            body = json.dumps({"result": {"objects": ["extruder"]}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -37,6 +46,7 @@ with tempfile.TemporaryDirectory() as directory:
     log = root / "service.log"
     pidfile = pathlib.Path(str(config) + ".pid")
     base = (f"moonraker = http://127.0.0.1:{server.server_port}/printer/objects/query?print_stats=state\n"
+            f"pg-dir = {models}\ncamera = http://127.0.0.1:{server.server_port}/camera\n"
             f"service-log = {log}\nsave-dir = {root / 'alerts'}\ninterval = 0.1\n")
 
     def command(name):
@@ -53,10 +63,15 @@ with tempfile.TemporaryDirectory() as directory:
     config.write_text(base + "enable = 1\n")
     try:
         command("start")
-        wait("event=printing_paused")
+        wait("event=model_loaded")
+        wait("event=capture_error")
         pid = pidfile.read_text()
         command("ignore")
         wait("event=print_ignored")
+        wait("event=model_unloaded")
+        before = captures
+        state = "paused"
+        wait("event=printing_paused")
         state = "offline"
         wait("event=moonraker_error")
         offset = len(log.read_text())
@@ -78,14 +93,17 @@ with tempfile.TemporaryDirectory() as directory:
         state = "printing"
         wait("event=printing_started", offset)
         time.sleep(0.5)
-        assert "event=model_loaded" not in log.read_text()
+        assert log.read_text().count("event=model_loaded") == 1
+        assert captures == before
         assert pidfile.read_text() == pid
         state = "complete"
         wait("event=waiting_for_print", offset)
-        # Следующая печать снова пытается определить профиль.
+        # Следующая печать снова загружает модель и захватывает кадры.
         offset = len(log.read_text())
         state = "printing"
-        wait("event=printer_unknown", offset)
+        wait("event=model_loaded", offset)
+        wait("event=capture_error", offset)
+        assert captures > before
     finally:
         command("stop")
         server.shutdown()
