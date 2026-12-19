@@ -96,6 +96,8 @@ Updating the program files in /srv/spaghetti does not overwrite these data.
 
 ## Service management and updates
 
+`spaghetti ignore` disables analysis until the current print ends, including pauses and temporary connection failures. `spaghetti reload` rereads configuration without changing the PID or clearing ignore. Invalid configuration leaves the previous settings active. `spaghetti restart` performs a full restart.
+
 To temporarily disable the detector, set `enable = 0`, save the file and reboot the printer through Fluidd. To enable it, set `enable = 1` and reboot. No background process starts while disabled.
 
 Update the plugin using Fluidd's update manager only when not printing. Reboot after updating before starting another print.
