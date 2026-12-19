@@ -27,7 +27,7 @@ struct options {
     struct roi roi;
 };
 
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop, ignore_requested;
 static const char *service_log;
 static const char default_config[] = "/opt/config/mod_data/spaghetti/spaghetti.conf";
 static const char default_pid[] = "/run/spaghetti.pid";
@@ -43,8 +43,8 @@ enum { LOG_LIMIT = 1024 * 1024, LOG_FILES = 5 };
 
 static void on_signal(int signal_number)
 {
-    (void)signal_number;
-    stop = 1;
+    if (signal_number == SIGUSR1) ignore_requested = 1;
+    else stop = 1;
 }
 
 static double monotonic(void)
@@ -248,7 +248,7 @@ static int run(const struct options *opts)
         result = 1;
     }
 #endif
-    int streak = 0;
+    int streak = 0, ignored = 0;
     double next = monotonic();
     for (unsigned long number = 0; !stop && !result;) {
         if (!opts->video) {
@@ -256,10 +256,19 @@ static int run(const struct options *opts)
             if (state != last_state) {
                 log_time();
                 printf("event=%s\n", state < 0 ? "moonraker_error" :
-                       state ? "printing_started" : "waiting_for_print");
+                       state == 2 ? "printing_paused" : state == 1 ? "printing_started" : "waiting_for_print");
                 last_state = state;
             }
-            if (state != 1) {
+            if (state == 0) ignored = 0;
+            if (ignore_requested && state >= 0) {
+                ignore_requested = 0;
+                if (state == 1 || state == 2) {
+                    ignored = 1;
+                    log_time();
+                    printf("event=print_ignored\n");
+                }
+            }
+            if (state != 1 || ignored) {
                 if (pg) {
                     printguard_close(pg);
                     pg = NULL;
@@ -308,6 +317,7 @@ static int run(const struct options *opts)
                 continue;
         }
         if (stop) break;
+        if (!opts->video && ignore_requested) continue;
         ++number;
         unsigned char *jpeg = NULL;
         size_t size = 0;
@@ -346,12 +356,12 @@ static int run(const struct options *opts)
                    tile.x, tile.y, tile.w, tile.h);
             if (risk >= opts->threshold)
                 save_alert(opts->save_dir, number, jpeg, size);
-            if (alert) {
+            if (alert && !ignore_requested) {
                 if (!opts->video && opts->gcode && *opts->gcode && !stop) {
                     // После инференса печать могла завершиться. Не повторяем
                     // запрос при ошибке: команда могла уже выполниться.
                     int state = moonraker_printing(opts->moonraker);
-                    int rc = state == 1 && !stop ? moonraker_gcode(opts->moonraker, opts->gcode) : -2;
+                    int rc = state == 1 && !stop && !ignore_requested ? moonraker_gcode(opts->moonraker, opts->gcode) : -2;
                     log_time();
                     printf("frame=%06lu event=%s\n", number,
                            rc == 0 ? "gcode_sent" : rc == -2 ? "gcode_skipped" : "gcode_error");
@@ -377,7 +387,7 @@ delay:
         }
         if (seconds > 0 && !stop) {
             struct timespec delay = {(time_t)seconds, (long)((seconds - floor(seconds)) * 1e9)};
-            while (!stop && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
+            while (!stop && !ignore_requested && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
         }
     }
 
@@ -485,18 +495,19 @@ static int adjust_interval_config(const char *path)
 // PID-файл остаётся на месте: блокировка действует до выхода процесса.
 // При добавлении управляющих сигналов необходимо проверять эту блокировку,
 // в том числе при замене бинарника менеджером обновлений.
-static int stop_service(const char *path)
+static int signal_service(const char *path, int sig)
 {
     int fd = open(path, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return errno == ENOENT ? 0 : 1;
-    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return 0; }
+    if (fd < 0) return errno == ENOENT && sig == SIGTERM ? 0 : 1;
+    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return sig == SIGTERM ? 0 : 1; }
     if (errno != EWOULDBLOCK) { close(fd); return 1; }
     char buf[32] = {0}, *end;
     ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
     long pid = strtol(buf, &end, 10);
     if (n <= 0 || pid <= 1 || pid > INT_MAX || end == buf ||
         (*end != '\n' && *end != 0)) { close(fd); return 1; }
-    if (kill((pid_t)pid, SIGTERM) && errno != ESRCH) { close(fd); return 1; }
+    if (kill((pid_t)pid, sig) && (sig != SIGTERM || errno != ESRCH)) { close(fd); return 1; }
+    if (sig != SIGTERM) { close(fd); return 0; }
     for (int i = 0; i < 150; ++i) {
         if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return 0; }
         if (errno != EWOULDBLOCK) break;
@@ -510,7 +521,7 @@ static int stop_service(const char *path)
 
 static void usage(FILE *out)
 {
-    fputs("Usage: spaghetti-standard start|stop|restart|reload [CONFIG]\n"
+    fputs("Usage: spaghetti-standard start|stop|restart|reload|ignore [CONFIG]\n"
           "       spaghetti-standard --config FILE | --check-config FILE\n"
           "       spaghetti-standard <auto|ad5m|ad5x|creator5> [--camera URL] [--moonraker QUERY_URL]"
 #ifdef SPAGHETTI_VIDEO
@@ -533,16 +544,18 @@ int main(int argc, char **argv)
     const int restart = argc >= 2 && argc <= 3 &&
         (!strcmp(argv[1], "restart") || !strcmp(argv[1], "reload"));
     const int stopping = argc >= 2 && argc <= 3 && !strcmp(argv[1], "stop");
+    const int ignoring = argc >= 2 && argc <= 3 && !strcmp(argv[1], "ignore");
     const int daemon_mode = start || restart;
     const char *config = argc == 3 ? argv[2] : default_config;
     char test_pid[PATH_MAX];
     const char *pid_path = default_pid;
-    if ((daemon_mode || stopping) && strcmp(config, default_config)) {
+    if ((daemon_mode || stopping || ignoring) && strcmp(config, default_config)) {
         if (snprintf(test_pid, sizeof(test_pid), "%s.pid", config) >= (int)sizeof(test_pid)) return 2;
         pid_path = test_pid;
     }
+    if (ignoring) return signal_service(pid_path, SIGUSR1);
     if (stopping || restart) {
-        int rc = stop_service(pid_path);
+        int rc = signal_service(pid_path, SIGTERM);
         if (stopping || rc) return rc;
     }
     const int check_config = argc == 3 && !strcmp(argv[1], "--check-config");
@@ -692,6 +705,7 @@ int main(int argc, char **argv)
     const struct sigaction action = {.sa_handler = on_signal};
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGUSR1, &action, NULL);
     if (daemon_mode) {
         int ready[2];
         if (pipe(ready)) return 1;
