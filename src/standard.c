@@ -298,6 +298,7 @@ static int run(struct options *opts, const char *config, int enabled)
                 printf("event=config_reload_error\n");
             }
             for (int i = 1; i < 64; ++i) free(args[i]);
+            if (!enabled) break;
         }
         if (!opts->video) {
             const int state = moonraker_printing(opts->moonraker);
@@ -550,8 +551,8 @@ static int adjust_interval_config(const char *path)
 static int signal_service(const char *path, int sig)
 {
     int fd = open(path, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return errno == ENOENT && sig == SIGTERM ? 0 : 1;
-    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return sig == SIGTERM ? 0 : 1; }
+    if (fd < 0) return errno == ENOENT ? (sig == SIGTERM ? 0 : sig == SIGHUP ? 3 : 1) : 1;
+    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return sig == SIGTERM ? 0 : sig == SIGHUP ? 3 : 1; }
     if (errno != EWOULDBLOCK) { close(fd); return 1; }
     char buf[32] = {0}, *end;
     ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
@@ -685,7 +686,7 @@ int main(int argc, char **argv)
     const int reloading = argc >= 2 && argc <= 3 && !strcmp(argv[1], "reload");
     const int stopping = argc >= 2 && argc <= 3 && !strcmp(argv[1], "stop");
     const int ignoring = argc >= 2 && argc <= 3 && !strcmp(argv[1], "ignore");
-    const int daemon_mode = start || restart;
+    const int daemon_mode = start || restart || reloading;
     const char *config = argc == 3 ? argv[2] : default_config;
     char test_pid[PATH_MAX];
     const char *pid_path = default_pid;
@@ -694,7 +695,10 @@ int main(int argc, char **argv)
         pid_path = test_pid;
     }
     if (ignoring) return signal_service(pid_path, SIGUSR1);
-    if (reloading) return signal_service(pid_path, SIGHUP);
+    if (reloading) {
+        int rc = signal_service(pid_path, SIGHUP);
+        if (rc != 3) return rc;
+    }
     if (stopping || restart) {
         int rc = signal_service(pid_path, SIGTERM);
         if (stopping || rc) return rc;
@@ -711,7 +715,7 @@ int main(int argc, char **argv)
     struct options opts;
     int enabled;
     if (parse_options(argc, argv, service_mode, &opts, &enabled, &service_log)) return 2;
-    if (check_config || (!enabled && !daemon_mode)) {
+    if (check_config || !enabled) {
         for (int i = 1; i < argc; ++i) free(config_args[i]);
         // Код 3: конфигурация корректна, но сервис выключен.
         return check_config && !enabled ? 3 : 0;
