@@ -27,7 +27,7 @@ struct options {
     struct roi roi;
 };
 
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop, ignore_requested, reload_requested;
 static const char *service_log;
 static const char default_config[] = "/opt/config/mod_data/spaghetti/spaghetti.conf";
 static const char default_pid[] = "/run/spaghetti.pid";
@@ -43,8 +43,9 @@ enum { LOG_LIMIT = 1024 * 1024, LOG_FILES = 5 };
 
 static void on_signal(int signal_number)
 {
-    (void)signal_number;
-    stop = 1;
+    if (signal_number == SIGUSR1) ignore_requested = 1;
+    else if (signal_number == SIGHUP) reload_requested = 1;
+    else stop = 1;
 }
 
 static double monotonic(void)
@@ -228,7 +229,10 @@ static int video_frame(FILE *video, unsigned char **jpeg, size_t *size)
 }
 #endif
 
-static int run(const struct options *opts)
+static int parse_options(int argc, char **argv, int service_mode,
+                         struct options *out, int *active, const char **log);
+
+static int run(struct options *opts, const char *config, int enabled)
 {
     char pg_param[PATH_MAX], pg_weights[PATH_MAX];
     const char *detector = opts->light ? "light" : "standard";
@@ -248,18 +252,72 @@ static int run(const struct options *opts)
         result = 1;
     }
 #endif
-    int streak = 0;
+    int streak = 0, ignored = 0;
+    char *loaded_args[64] = {0};
     double next = monotonic();
     for (unsigned long number = 0; !stop && !result;) {
+        if (reload_requested) {
+            reload_requested = 0;
+            char *args[64] = {0};
+            struct options updated;
+            int active;
+            const char *log = "/opt/config/mod_data/log/spaghetti/spaghetti.log";
+            int count = config ? read_config(config, args, 64) : -1;
+            if (count >= 0 && service_log && !parse_options(count, args, 1, &updated, &active, &log) &&
+                !strcmp(log, service_log) &&
+                !join_path(pg_param, sizeof(pg_param), updated.pg_dir, updated.light ? "light.param" : "standard.param") &&
+                !join_path(pg_weights, sizeof(pg_weights), updated.pg_dir, updated.light ? "light.bin" : "standard.bin") &&
+                (!active || (!access(pg_param, R_OK) && !access(pg_weights, R_OK)))) {
+#if defined(__arm__) || defined(__aarch64__)
+                if (updated.interval < 5) updated.interval = DEFAULT_INTERVAL;
+#endif
+                if (updated.light != opts->light || strcmp(updated.pg_dir, opts->pg_dir) || !active) {
+                    printguard_close(pg);
+                    pg = NULL;
+                }
+                // Путь журнала остаётся неизменным, а параметры модели обновляются.
+                for (int i = 1; i < 64; ++i) {
+                    free(loaded_args[i]);
+                    loaded_args[i] = args[i];
+                    args[i] = NULL;
+                }
+                *opts = updated;
+                enabled = active;
+                detector = opts->light ? "light" : "standard";
+                roi = opts->roi;
+                extruders = -2;
+                streak = 0;
+                next = monotonic();
+                log_time();
+                printf("event=config_reloaded enabled=%d\n", enabled);
+            } else {
+                // Не меняем рабочие пути при отклонении нового конфига.
+                join_path(pg_param, sizeof(pg_param), opts->pg_dir, opts->light ? "light.param" : "standard.param");
+                join_path(pg_weights, sizeof(pg_weights), opts->pg_dir, opts->light ? "light.bin" : "standard.bin");
+                log_time();
+                printf("event=config_reload_error\n");
+            }
+            for (int i = 1; i < 64; ++i) free(args[i]);
+            if (!enabled) break;
+        }
         if (!opts->video) {
             const int state = moonraker_printing(opts->moonraker);
             if (state != last_state) {
                 log_time();
                 printf("event=%s\n", state < 0 ? "moonraker_error" :
-                       state ? "printing_started" : "waiting_for_print");
+                       state == 2 ? "printing_paused" : state == 1 ? "printing_started" : "waiting_for_print");
                 last_state = state;
             }
-            if (state != 1) {
+            if (state == 0) ignored = 0;
+            if (ignore_requested && state >= 0) {
+                ignore_requested = 0;
+                if (state == 1 || state == 2) {
+                    ignored = 1;
+                    log_time();
+                    printf("event=print_ignored\n");
+                }
+            }
+            if (state != 1 || ignored || !enabled) {
                 if (pg) {
                     printguard_close(pg);
                     pg = NULL;
@@ -308,6 +366,7 @@ static int run(const struct options *opts)
                 continue;
         }
         if (stop) break;
+        if (!opts->video && ignore_requested) continue;
         ++number;
         unsigned char *jpeg = NULL;
         size_t size = 0;
@@ -326,6 +385,10 @@ static int run(const struct options *opts)
             printf("frame=%06lu event=capture_error\n", number);
         }
 
+        if (!opts->video && (ignore_requested || reload_requested || stop)) {
+            free(jpeg);
+            continue;
+        }
         double risk = -1;
         struct roi tile = {0};
         double started = monotonic();
@@ -346,12 +409,12 @@ static int run(const struct options *opts)
                    tile.x, tile.y, tile.w, tile.h);
             if (risk >= opts->threshold)
                 save_alert(opts->save_dir, number, jpeg, size);
-            if (alert) {
+            if (alert && !ignore_requested) {
                 if (!opts->video && opts->gcode && *opts->gcode && !stop) {
                     // После инференса печать могла завершиться. Не повторяем
                     // запрос при ошибке: команда могла уже выполниться.
                     int state = moonraker_printing(opts->moonraker);
-                    int rc = state == 1 && !stop ? moonraker_gcode(opts->moonraker, opts->gcode) : -2;
+                    int rc = state == 1 && !stop && !ignore_requested ? moonraker_gcode(opts->moonraker, opts->gcode) : -2;
                     log_time();
                     printf("frame=%06lu event=%s\n", number,
                            rc == 0 ? "gcode_sent" : rc == -2 ? "gcode_skipped" : "gcode_error");
@@ -377,7 +440,7 @@ delay:
         }
         if (seconds > 0 && !stop) {
             struct timespec delay = {(time_t)seconds, (long)((seconds - floor(seconds)) * 1e9)};
-            while (!stop && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
+            while (!stop && !reload_requested && nanosleep(&delay, &delay) < 0 && errno == EINTR) {}
         }
     }
 
@@ -392,6 +455,7 @@ delay:
     }
 #endif
     printguard_close(pg);
+    for (int i = 1; i < 64; ++i) free(loaded_args[i]);
     return stop ? 0 : result;
 }
 
@@ -484,18 +548,19 @@ static int adjust_interval_config(const char *path)
 
 // PID-файл остаётся на месте: блокировка действует до выхода процесса,
 // в том числе при замене бинарника менеджером обновлений.
-static int stop_service(const char *path)
+static int signal_service(const char *path, int sig)
 {
     int fd = open(path, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return errno == ENOENT ? 0 : 1;
-    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return 0; }
+    if (fd < 0) return errno == ENOENT ? (sig == SIGTERM ? 0 : sig == SIGHUP ? 3 : 1) : 1;
+    if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return sig == SIGTERM ? 0 : sig == SIGHUP ? 3 : 1; }
     if (errno != EWOULDBLOCK) { close(fd); return 1; }
     char buf[32] = {0}, *end;
     ssize_t n = pread(fd, buf, sizeof(buf) - 1, 0);
     long pid = strtol(buf, &end, 10);
     if (n <= 0 || pid <= 1 || pid > INT_MAX || end == buf ||
         (*end != '\n' && *end != 0)) { close(fd); return 1; }
-    if (kill((pid_t)pid, SIGTERM) && errno != ESRCH) { close(fd); return 1; }
+    if (kill((pid_t)pid, sig) && (sig != SIGTERM || errno != ESRCH)) { close(fd); return 1; }
+    if (sig != SIGTERM) { close(fd); return 0; }
     for (int i = 0; i < 150; ++i) {
         if (!flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return 0; }
         if (errno != EWOULDBLOCK) break;
@@ -509,7 +574,7 @@ static int stop_service(const char *path)
 
 static void usage(FILE *out)
 {
-    fputs("Usage: spaghetti-standard start|stop|restart|reload [CONFIG]\n"
+    fputs("Usage: spaghetti-standard start|stop|restart|reload|ignore [CONFIG]\n"
           "       spaghetti-standard --config FILE | --check-config FILE\n"
           "       spaghetti-standard <auto|ad5m|ad5x|creator5> [--camera URL] [--moonraker QUERY_URL]"
 #ifdef SPAGHETTI_VIDEO
@@ -519,40 +584,9 @@ static void usage(FILE *out)
           "       [--light 0|1] [--threshold SCORE] [--consecutive COUNT] [--gcode SCRIPT]\n", out);
 }
 
-int main(int argc, char **argv)
+static int parse_options(int argc, char **argv, int service_mode,
+                         struct options *out, int *active, const char **log)
 {
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    signal(SIGPIPE, SIG_IGN);
-    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
-        usage(stdout);
-        return 0;
-    }
-    char *config_args[64] = {argv[0]};
-    const int start = argc >= 2 && argc <= 3 && !strcmp(argv[1], "start");
-    const int restart = argc >= 2 && argc <= 3 &&
-        (!strcmp(argv[1], "restart") || !strcmp(argv[1], "reload"));
-    const int stopping = argc >= 2 && argc <= 3 && !strcmp(argv[1], "stop");
-    const int daemon_mode = start || restart;
-    const char *config = argc == 3 ? argv[2] : default_config;
-    char test_pid[PATH_MAX];
-    const char *pid_path = default_pid;
-    if ((daemon_mode || stopping) && strcmp(config, default_config)) {
-        if (snprintf(test_pid, sizeof(test_pid), "%s.pid", config) >= (int)sizeof(test_pid)) return 2;
-        pid_path = test_pid;
-    }
-    if (stopping || restart) {
-        int rc = stop_service(pid_path);
-        if (stopping || rc) return rc;
-    }
-    const int check_config = argc == 3 && !strcmp(argv[1], "--check-config");
-    const int service_mode = daemon_mode || check_config || (argc == 3 && !strcmp(argv[1], "--config"));
-    if (service_mode) {
-        if (daemon_mode && create_config(config)) { perror(config); return 1; }
-        argc = read_config(config, config_args, 64);
-        if (argc < 0) return 2;
-        argv = config_args;
-        service_log = "/opt/config/mod_data/log/spaghetti/spaghetti.log";
-    }
     struct options opts = {
         .camera = "http://127.0.0.1:8080/?action=snapshot",
         .moonraker = "http://127.0.0.1:7125/printer/objects/query?print_stats=state",
@@ -582,7 +616,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(option, "--pg-dir")) opts.pg_dir = value;
         else if (!strcmp(option, "--save-dir")) opts.save_dir = value;
-        else if (service_mode && !strcmp(option, "--service-log")) service_log = value;
+        else if (service_mode && !strcmp(option, "--service-log")) *log = value;
         else if (service_mode && !strcmp(option, "--enable")) {
             if (enable_seen++ || (strcmp(value, "0") && strcmp(value, "1"))) {
                 fprintf(stderr, "enable must be specified once, as 0 or 1\n");
@@ -632,6 +666,55 @@ int main(int argc, char **argv)
         usage(stderr);
         return 2;
     }
+    *out = opts;
+    *active = enabled;
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    signal(SIGPIPE, SIG_IGN);
+    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        usage(stdout);
+        return 0;
+    }
+    char *config_args[64] = {argv[0]};
+    const int start = argc >= 2 && argc <= 3 && !strcmp(argv[1], "start");
+    const int restart = argc >= 2 && argc <= 3 &&
+        !strcmp(argv[1], "restart");
+    const int reloading = argc >= 2 && argc <= 3 && !strcmp(argv[1], "reload");
+    const int stopping = argc >= 2 && argc <= 3 && !strcmp(argv[1], "stop");
+    const int ignoring = argc >= 2 && argc <= 3 && !strcmp(argv[1], "ignore");
+    const int daemon_mode = start || restart || reloading;
+    const char *config = argc == 3 ? argv[2] : default_config;
+    char test_pid[PATH_MAX];
+    const char *pid_path = default_pid;
+    if ((daemon_mode || stopping || ignoring || reloading) && strcmp(config, default_config)) {
+        if (snprintf(test_pid, sizeof(test_pid), "%s.pid", config) >= (int)sizeof(test_pid)) return 2;
+        pid_path = test_pid;
+    }
+    if (ignoring) return signal_service(pid_path, SIGUSR1);
+    if (reloading) {
+        int rc = signal_service(pid_path, SIGHUP);
+        if (rc != 3) return rc;
+    }
+    if (stopping || restart) {
+        int rc = signal_service(pid_path, SIGTERM);
+        if (stopping || rc) return rc;
+    }
+    const int check_config = argc == 3 && !strcmp(argv[1], "--check-config");
+    const int service_mode = daemon_mode || check_config || (argc == 3 && !strcmp(argv[1], "--config"));
+    if (service_mode) {
+        if (daemon_mode && create_config(config)) { perror(config); return 1; }
+        argc = read_config(config, config_args, 64);
+        if (argc < 0) return 2;
+        argv = config_args;
+        service_log = "/opt/config/mod_data/log/spaghetti/spaghetti.log";
+    }
+    struct options opts;
+    int enabled;
+    if (parse_options(argc, argv, service_mode, &opts, &enabled, &service_log)) return 2;
     if (check_config || !enabled) {
         for (int i = 1; i < argc; ++i) free(config_args[i]);
         // Код 3: конфигурация корректна, но сервис выключен.
@@ -691,6 +774,8 @@ int main(int argc, char **argv)
     const struct sigaction action = {.sa_handler = on_signal};
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGUSR1, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
     if (daemon_mode) {
         int ready[2];
         if (pipe(ready)) return 1;
@@ -713,7 +798,7 @@ int main(int argc, char **argv)
         if (write(ready[1], "1", 1) != 1) _exit(1);
         close(ready[1]);
     }
-    int result = run(&opts);
+    int result = run(&opts, service_mode ? config : NULL, enabled);
     if (pid_fd >= 0) close(pid_fd);
     if (service_mode)
         for (int i = 1; i < argc; ++i) free(config_args[i]);

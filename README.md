@@ -48,16 +48,22 @@ gcode = _SPAGHETTI_DETECTED
 
 Light may produce more false alarms. Test it initially with notifications or logging only; the 200 MiB RAM requirement remains unchanged. Both models use the same configured threshold, consecutive count and interval.
 
-After editing the configuration, save the file and reboot the printer using Fluidd's power menu.
+After editing the configuration, save the file and run `SPAGHETTI DO=RELOAD` in the Fluidd/Mainsail console. No printer reboot is required.
 
 ### Alarm action
 
 | gcode value | Action |
 |---|---|
-| _SPAGHETTI_DETECTED | Pause and notifications (default). |
-| _SPAGHETTI_DETECTED PAUSE=0 | Notifications only, without pausing. |
+| _SPAGHETTI_DETECTED | Pause, notifications and dialog (default). |
 | Empty value (`gcode =`) | Log and JPEG only. |
 | Another command | Execute the specified G-code. |
+
+When a failure is detected, printing pauses and a dialog appears:
+
+- **OK** — close the dialog and keep detection enabled.
+- **Ignore until the end of printing** — close the dialog and disable analysis until the current print completes or is cancelled. The model is unloaded and no frames are captured. Pausing, resuming, hot reload and temporary connection failures do not clear ignore.
+
+Both buttons leave printing paused. Use the normal RESUME/CANCEL controls to continue or cancel. The `PAUSE=0` parameter is no longer supported.
 
 Telegram and other notification channels require the corresponding Z-Mod plugins to be configured.
 
@@ -82,7 +88,7 @@ Offline evaluation of 39 timelapses (17,654 frames), using the default regions o
 | Creator 5: failed recordings with an alarm | 1/2 | 2/2 |
 | Creator 5: successful recordings with a false alarm | 0/9 | 0/9 |
 
-Standard remains the default. Light reduces resource usage, particularly on RAM-upgraded AD5M/Pro, and showed promising results on Creator 5. Initially test Light without automatic pausing (`gcode = _SPAGHETTI_DETECTED PAUSE=0`). The sample is small and failure onset was not annotated; these results do not guarantee detection quality on other prints.
+Standard remains the default. Light reduces resource usage, particularly on RAM-upgraded AD5M/Pro, and showed promising results on Creator 5. Initially test Light without automatic pausing (`gcode =`). The sample is small and failure onset was not annotated; these results do not guarantee detection quality on other prints.
 
 ## Logs and images
 
@@ -96,7 +102,17 @@ Updating the program files in /srv/spaghetti does not overwrite these data.
 
 ## Service management and updates
 
-To temporarily disable the detector, set `enable = 0`, save the file and reboot the printer through Fluidd. To enable it, set `enable = 1` and reboot. No background process starts while disabled.
+Use the Fluidd/Mainsail console. Requires a Z-Mod version with the `SPAGHETTI` macro and the updated plugin.
+
+| Command | Action |
+|---|---|
+| `SPAGHETTI DO=START` | Start detection if enable = 1. |
+| `SPAGHETTI DO=STOP` | Stop detection. |
+| `SPAGHETTI DO=RESTART` | Fully restart the detector. Allowed while paused, prohibited while printing. |
+| `SPAGHETTI DO=RELOAD` | Reload configuration without restarting the running enabled service. Acts as START if the service is not running. |
+| `SPAGHETTI DO=IGNORE` | Ignore the current print until completion or cancellation. |
+
+To disable detection, set `enable = 0`, save the file and run `SPAGHETTI DO=RELOAD`: the process exits. To enable it, set `enable = 1` and repeat the command. If configuration reload fails, the running service retains its previous settings. A full stop or restart clears ignore.
 
 Update the plugin using Fluidd's update manager only when not printing. Reboot after updating before starting another print.
 

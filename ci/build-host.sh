@@ -56,6 +56,7 @@ cmake --install build/ncnn-host
 cmake -S . -B build/bench-host -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$project/build/ncnn-host-install"
 cmake --build build/bench-host -j"$(nproc)"
+ctest --test-dir build/bench-host --output-on-failure
 build/bench-host/spaghetti-bench models/standard.param models/standard.bin 3
 build/bench-host/spaghetti-bench --light models/light.param models/light.bin 3
 
