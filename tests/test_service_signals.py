@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Проверка реального сервиса с имитацией Moonraker."""
+import fcntl
 import http.server
 import json
 import pathlib
@@ -75,9 +76,9 @@ with tempfile.TemporaryDirectory() as directory:
         state = "offline"
         wait("event=moonraker_error")
         offset = len(log.read_text())
-        config.write_text(base + "enable = 0\n")
+        config.write_text(base + "enable = 1\nthreshold = 0.8\n")
         command("reload")
-        wait("event=config_reloaded enabled=0", offset)
+        wait("event=config_reloaded enabled=1", offset)
         assert pidfile.read_text() == pid
         offset = len(log.read_text())
         config.write_text(base + "enable = invalid\n")
@@ -104,6 +105,29 @@ with tempfile.TemporaryDirectory() as directory:
         wait("event=model_loaded", offset)
         wait("event=capture_error", offset)
         assert captures > before
+        offset = len(log.read_text())
+        config.write_text(base + "enable = 0\n")
+        command("reload")
+        wait("event=config_reloaded enabled=0", offset)
+        deadline = time.monotonic() + 15
+        with pidfile.open() as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+        before = captures
+        command("reload")
+        time.sleep(0.3)
+        assert captures == before
+        offset = len(log.read_text())
+        config.write_text(base + "enable = 1\n")
+        command("reload")
+        wait("event=model_loaded", offset)
+        wait("event=capture_error", offset)
+        assert pidfile.read_text() != pid
     finally:
         command("stop")
         server.shutdown()
